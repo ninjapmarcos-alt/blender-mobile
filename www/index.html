@@ -9,14 +9,15 @@ html,body{margin:0;height:100%;background:#262626;color:#eee;font:14px system-ui
 .bar{position:fixed;left:0;right:0;display:flex;gap:6px;padding:6px;overflow-x:auto;background:#1d1d1dd9;align-items:center}
 #top{top:0;padding-top:calc(6px + env(safe-area-inset-top))}
 #bot{bottom:0;padding-bottom:calc(6px + env(safe-area-inset-bottom))}
-#bot2{bottom:calc(56px + env(safe-area-inset-bottom))}
+#bot2,#bot3{bottom:calc(56px + env(safe-area-inset-bottom))}
 button,input[type=color]{flex:none;border:0;border-radius:6px;padding:10px 12px;background:#454545;color:#eee;font-size:14px}
 input[type=color]{width:44px;height:40px;padding:2px}
 button.on{background:#e87d0d}
+button.u{background:#2d5a8a}
 #msg{position:fixed;top:calc(64px + env(safe-area-inset-top));left:8px;right:8px;font-size:12px;opacity:.8;pointer-events:none}
 </style></head><body>
 <canvas id="c"></canvas><div id="msg">Toque num objeto para selecionar</div>
-<div class="bar" id="top"></div><div class="bar" id="bot2"></div><div class="bar" id="bot"></div>
+<div class="bar" id="top"></div><div class="bar" id="bot3" style="display:none"></div><div class="bar" id="bot2"></div><div class="bar" id="bot"></div>
 <script type="module">
 import*as T from'three';
 import{OrbitControls}from'./OrbitControls.js';
@@ -32,27 +33,124 @@ const oc=new OrbitControls(cam,cv);oc.enableDamping=true;
 const tc=new TransformControls(cam,cv);s.add(tc);
 tc.setSize(1.3);
 tc.addEventListener('dragging-changed',e=>oc.enabled=!e.value);
+const piv=new T.Object3D();s.add(piv);
 const G={Cubo:()=>new T.BoxGeometry(1,1,1,2,2,2),Esfera:()=>new T.SphereGeometry(.6,32,16),Cilindro:()=>new T.CylinderGeometry(.5,.5,1,32),Cone:()=>new T.ConeGeometry(.6,1.2,32),Plano:()=>new T.PlaneGeometry(2,2).rotateX(-Math.PI/2),Torus:()=>new T.TorusGeometry(.6,.25,16,48)};
-const objs=[],labels=new Map();let sel=null,cutting=null;
+const objs=[],labels=new Map();let sel=null,cutting=null,edit=null,restoring=false,hist=[],hi=-1;
 const col=document.createElement('input');col.type='color';col.value='#cccccc';
+const lv=new T.Vector3();
 function vis(o){while(o){if(!o.visible)return false;o=o.parent}return true}
 function pick(m){if(sel&&sel.material.emissive)sel.material.emissive.set(0);sel=m;m?tc.attach(m):tc.detach();if(m){if(m.material.emissive)m.material.emissive.set(0x331a00);col.value='#'+m.material.color.getHexString()}}
 function mat(c){return new T.MeshStandardMaterial({color:c,side:T.DoubleSide})}
 function setName(o,n){o.name=n;let d=labels.get(o);if(!d){d=document.createElement('div');d.style.cssText='position:fixed;left:0;top:0;font-size:12px;color:#ffb35a;background:#000a;padding:2px 6px;border-radius:4px;pointer-events:none;white-space:nowrap';document.body.appendChild(d);labels.set(o,d)}d.textContent=n}
-function add(k,src){const m=new T.Mesh(src?src.geometry:G[k](),mat(src?src.material.color:0xcccccc));
-  if(src){src.updateWorldMatrix(true,false);const q=new T.Quaternion(),sc=new T.Vector3();src.matrixWorld.decompose(m.position,q,sc);m.quaternion.copy(q);m.scale.copy(sc);m.position.x+=.5;m.position.z+=.5}else m.position.set(3.5,.5,0);
-  s.add(m);objs.push(m);pick(m)}
+
+/* ---- DESFAZER / REFAZER ---- */
+function snap(){return objs.map(o=>{o.updateMatrix();const D=o.userData.mesh;return{g:o.geometry.clone(),m:o.matrix.clone(),c:o.material.color.getHex(),w:o.material.wireframe,n:o.name,v:o.visible,d:D?{v:D.v.map(x=>x.clone()),t:D.t.map(x=>x.slice()),sm:D.sm}:null}})}
+function commit(){if(restoring)return;hist.length=hi+1;hist.push(snap());if(hist.length>30)hist.shift();hi=hist.length-1}
+function restore(st){restoring=true;if(edit)exitEdit();pick(null);
+  objs.forEach(o=>{o.removeFromParent();const d=labels.get(o);if(d){d.remove();labels.delete(o)}});objs.length=0;
+  st.forEach(x=>{const m=new T.Mesh(x.g.clone(),mat(x.c));m.material.wireframe=x.w;x.m.decompose(m.position,m.quaternion,m.scale);m.visible=x.v;
+    if(x.d)m.userData.mesh={v:x.d.v.map(a=>a.clone()),t:x.d.t.map(a=>a.slice()),sm:x.d.sm};if(x.n)setName(m,x.n);s.add(m);objs.push(m)});restoring=false}
+function undo(){if(hi>0){hi--;restore(hist[hi])}}
+function redo(){if(hi<hist.length-1){hi++;restore(hist[hi])}}
+
+function add(k,src){const m=new T.Mesh(src?src.geometry.clone():G[k](),mat(src?src.material.color:0xcccccc));
+  if(src){src.updateWorldMatrix(true,false);const q=new T.Quaternion(),sc=new T.Vector3();src.matrixWorld.decompose(m.position,q,sc);m.quaternion.copy(q);m.scale.copy(sc);m.position.x+=.5;m.position.z+=.5;
+    if(src.userData.mesh){const D=src.userData.mesh;m.userData.mesh={v:D.v.map(x=>x.clone()),t:D.t.map(x=>x.slice()),sm:D.sm}}}else m.position.set(3.5,.5,0);
+  s.add(m);objs.push(m);pick(m);commit()}
 function btn(bar,txt,fn,cls){const b=document.createElement('button');b.textContent=txt;if(cls)b.className=cls;b.onclick=()=>fn(b);bar.appendChild(b);return b}
-const top=document.getElementById('top'),bot=document.getElementById('bot'),bot2=document.getElementById('bot2');
+const top=document.getElementById('top'),bot=document.getElementById('bot'),bot2=document.getElementById('bot2'),bot3=document.getElementById('bot3');
 Object.keys(G).forEach(k=>btn(top,'+ '+k,()=>add(k)));
+btn(top,'Desfazer',undo,'u');btn(top,'Refazer',redo,'u');
 
 const modes=[['Mover','translate'],['Girar','rotate'],['Escalar','scale']];
 const mb=modes.map(([n,m])=>btn(bot,n,b=>{tc.setMode(m);mb.forEach(x=>x.classList.remove('on'));b.classList.add('on')}));mb[0].classList.add('on');
 btn(bot,'Snap',b=>{const on=b.classList.toggle('on');tc.setTranslationSnap(on?.5:null);tc.setRotationSnap(on?Math.PI/12:null);tc.setScaleSnap(on?.25:null)});
 
+/* ---- MODO EDICAO (vertices e faces) ---- */
+const K=v=>Math.round(v.x*1e4)+','+Math.round(v.y*1e4)+','+Math.round(v.z*1e4);
+function toMesh(m){if(m.userData.mesh)return m.userData.mesh;
+  const g=m.geometry,pa=g.attributes.position,ix=g.index,map=new Map(),V=[],Tr=[];
+  const id=i=>{const v=new T.Vector3().fromBufferAttribute(pa,i),k=K(v);if(!map.has(k)){map.set(k,V.length);V.push(v)}return map.get(k)};
+  const n=ix?ix.count:pa.count;
+  for(let i=0;i<n;i+=3){const t=[0,1,2].map(j=>id(ix?ix.getX(i+j):i+j));if(t[0]!=t[1]&&t[1]!=t[2]&&t[0]!=t[2])Tr.push(t)}
+  return m.userData.mesh={v:V,t:Tr,sm:false}}
+function rebuild(m){const d=m.userData.mesh,geo=new T.BufferGeometry();
+  if(d.sm){geo.setAttribute('position',new T.Float32BufferAttribute(d.v.flatMap(v=>[v.x,v.y,v.z]),3));geo.setIndex(d.t.flat())}
+  else geo.setAttribute('position',new T.Float32BufferAttribute(d.t.flatMap(t=>t.flatMap(i=>[d.v[i].x,d.v[i].y,d.v[i].z])),3));
+  geo.computeVertexNormals();geo.computeBoundingBox();m.geometry.dispose();m.geometry=geo}
+function setBars(v){bot2.style.display=v?'none':'flex';bot3.style.display=v?'flex':'none'}
+function pivot(){const e=edit;if(!e)return;if(!e.sv.size){tc.detach();return}
+  const d=e.m.userData.mesh,c=new T.Vector3();e.sv.forEach(i=>c.add(d.v[i]));c.multiplyScalar(1/e.sv.size);e.m.updateMatrixWorld();e.m.localToWorld(c);
+  piv.position.copy(c);piv.scale.set(1,1,1);piv.quaternion.identity();
+  if(e.mode==='f'&&e.sf.size){const nn=new T.Vector3();e.sf.forEach(k=>{const[a,b,cc]=d.t[k].map(i=>d.v[i]);nn.add(b.clone().sub(a).cross(cc.clone().sub(a)))});
+    if(nn.lengthSq()>1e-12){nn.transformDirection(e.m.matrixWorld);piv.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),nn)}}
+  tc.setSpace(e.mode==='f'?'local':'world');piv.updateMatrixWorld();tc.attach(piv)}
+function show(keep){const e=edit,d=e.m.userData.mesh;rebuild(e.m);
+  e.lines.geometry.dispose();e.lines.geometry=new T.WireframeGeometry(e.m.geometry);
+  const pg=new T.BufferGeometry();pg.setAttribute('position',new T.Float32BufferAttribute(d.v.flatMap(v=>[v.x,v.y,v.z]),3));
+  pg.setAttribute('color',new T.Float32BufferAttribute(d.v.flatMap((v,i)=>e.sv.has(i)?[1,.55,0]:[0,0,0]),3));e.pts.geometry.dispose();e.pts.geometry=pg;
+  e.hf.geometry.dispose();e.hf.geometry=new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute([...e.sf].flatMap(k=>d.t[k].flatMap(i=>[d.v[i].x,d.v[i].y,d.v[i].z])),3));
+  if(!keep)pivot()}
+function enterEdit(){if(edit)return;if(!sel||cutting){msg.textContent='Selecione um objeto primeiro';return}
+  const m=sel;toMesh(m);tc.detach();
+  const lines=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({color:0x222222,depthTest:false,transparent:true,opacity:.5}));
+  const pts=new T.Points(new T.BufferGeometry(),new T.PointsMaterial({size:10,sizeAttenuation:false,vertexColors:true,depthTest:false}));
+  const hf=new T.Mesh(new T.BufferGeometry(),new T.MeshBasicMaterial({color:0xe87d0d,transparent:true,opacity:.55,side:T.DoubleSide,depthTest:false}));
+  [lines,pts,hf].forEach(o=>{o.renderOrder=5;m.add(o)});
+  edit={m,mode:'v',sv:new Set(),sf:new Set(),lines,pts,hf};show();setBars(true);vb.classList.add('on');fb.classList.remove('on');
+  msg.textContent='Edicao: toque nos pontos para selecionar. Modo Face + Extrudar para puxar faces'}
+function exitEdit(){if(!edit)return;const m=edit.m;[edit.lines,edit.pts,edit.hf].forEach(o=>{m.remove(o);o.geometry.dispose()});edit=null;setBars(false);tc.setSpace('world');pick(m)}
+btn(bot,'Editar',()=>enterEdit(),'u');
+tc.addEventListener('mouseDown',()=>{if(!edit)return;const e=edit,d=e.m.userData.mesh;e.p0=[...e.sv].map(i=>d.v[i].clone());piv.updateMatrixWorld();e.M0i=piv.matrixWorld.clone().invert();e.m.updateMatrixWorld();e.Mm=e.m.matrixWorld.clone();e.Mmi=e.Mm.clone().invert()});
+tc.addEventListener('objectChange',()=>{if(!edit||!edit.p0)return;const e=edit,d=e.m.userData.mesh;piv.updateMatrixWorld();const D=piv.matrixWorld.clone().multiply(e.M0i);
+  [...e.sv].forEach((i,k)=>d.v[i].copy(e.p0[k]).applyMatrix4(e.Mm).applyMatrix4(D).applyMatrix4(e.Mmi));show(true)});
+tc.addEventListener('mouseUp',()=>{if(cutting)return;if(edit)pivot();commit()});
+function region(d,ti){const nrm=t=>{const[a,b,c]=t.map(i=>d.v[i]);return b.clone().sub(a).cross(c.clone().sub(a)).normalize()};
+  const em=new Map(),ek=(a,b)=>a<b?a+'_'+b:b+'_'+a;
+  d.t.forEach((t,k)=>{for(let j=0;j<3;j++){const key=ek(t[j],t[(j+1)%3]);if(!em.has(key))em.set(key,[]);em.get(key).push(k)}});
+  const n0=nrm(d.t[ti]),seen=new Set([ti]),q=[ti];
+  while(q.length){const k=q.pop(),t=d.t[k];for(let j=0;j<3;j++){for(const o of em.get(ek(t[j],t[(j+1)%3])))if(!seen.has(o)&&nrm(d.t[o]).dot(n0)>.999){seen.add(o);q.push(o)}}}
+  return seen}
+function compact(d){const used=new Map(),nv=[];d.t=d.t.map(t=>t.map(i=>{if(!used.has(i)){used.set(i,nv.length);nv.push(d.v[i])}return used.get(i)}));d.v=nv}
+function extrude(){const e=edit,d=e.m.userData.mesh;if(e.mode!=='f'||!e.sf.size){msg.textContent='Use o modo Face e selecione faces para extrudar';return}
+  const S=[...e.sf],dir=new Set(),nv=new Map(),bd=[];
+  S.forEach(k=>{const t=d.t[k];for(let j=0;j<3;j++)dir.add(t[j]+'_'+t[(j+1)%3])});
+  dir.forEach(key=>{const[a,b]=key.split('_').map(Number);if(!dir.has(b+'_'+a))bd.push([a,b])});
+  S.forEach(k=>d.t[k].forEach(i=>{if(!nv.has(i)){nv.set(i,d.v.length);d.v.push(d.v[i].clone())}}));
+  bd.forEach(([a,b])=>{const A=nv.get(a),B=nv.get(b);d.t.push([a,b,B],[a,B,A])});
+  S.forEach(k=>{d.t[k]=d.t[k].map(i=>nv.get(i))});
+  e.sv=new Set(nv.values());show();commit();msg.textContent='Extrudado: puxe a seta verde para esticar a face'}
+function subdiv(){const e=edit,d=e.m.userData.mesh,mid=new Map(),nt=[];
+  const M=(a,b)=>{const k=a<b?a+'_'+b:b+'_'+a;if(!mid.has(k)){mid.set(k,d.v.length);d.v.push(d.v[a].clone().add(d.v[b]).multiplyScalar(.5))}return mid.get(k)};
+  d.t.forEach(([a,b,c])=>{const ab=M(a,b),bc=M(b,c),ca=M(c,a);nt.push([a,ab,ca],[ab,b,bc],[ca,bc,c],[ab,bc,ca])});
+  d.t=nt;e.sv.clear();e.sf.clear();show();commit();msg.textContent='Malha subdividida'}
+function del(){const e=edit,d=e.m.userData.mesh;
+  const keep=e.mode==='f'?d.t.filter((t,k)=>!e.sf.has(k)):d.t.filter(t=>!t.some(i=>e.sv.has(i)));
+  if(!keep.length){msg.textContent='Nao da para apagar tudo';return}
+  d.t=keep;compact(d);e.sv.clear();e.sf.clear();show();commit()}
+function merge(){const e=edit,d=e.m.userData.mesh;if(e.sv.size<2){msg.textContent='Selecione 2 ou mais vertices';return}
+  const ids=[...e.sv],c=new T.Vector3();ids.forEach(i=>c.add(d.v[i]));c.multiplyScalar(1/ids.length);d.v[ids[0]].copy(c);
+  d.t=d.t.map(t=>t.map(i=>e.sv.has(i)?ids[0]:i)).filter(t=>t[0]!=t[1]&&t[1]!=t[2]&&t[0]!=t[2]);
+  compact(d);e.sv.clear();e.sf.clear();show();commit()}
+const vb=btn(bot3,'Vertice',()=>{edit.mode='v';edit.sv.clear();edit.sf.clear();vb.classList.add('on');fb.classList.remove('on');show()});
+const fb=btn(bot3,'Face',()=>{edit.mode='f';edit.sv.clear();edit.sf.clear();fb.classList.add('on');vb.classList.remove('on');show()});
+btn(bot3,'Tudo',()=>{const d=edit.m.userData.mesh;edit.sv.clear();edit.sf.clear();if(edit.mode==='f')d.t.forEach((t,k)=>{edit.sf.add(k);t.forEach(i=>edit.sv.add(i))});else d.v.forEach((v,i)=>edit.sv.add(i));show()});
+btn(bot3,'Limpar',()=>{edit.sv.clear();edit.sf.clear();show()});
+btn(bot3,'Extrudar',extrude,'u');btn(bot3,'Subdividir',subdiv,'u');btn(bot3,'Juntar',merge,'u');btn(bot3,'Apagar',del,'u');
+btn(bot3,'Suave',()=>{const d=edit.m.userData.mesh;d.sm=!d.sm;show();commit()});
+btn(bot3,'Sair',exitEdit);
+function editTap(e){const E=edit,d=E.m.userData.mesh;
+  if(E.mode==='v'){let best=-1,bd=32;d.v.forEach((v,i)=>{lv.copy(v);E.m.localToWorld(lv);lv.project(cam);if(lv.z>1)return;
+      const dd=Math.hypot((lv.x+1)/2*innerWidth-e.clientX,(1-lv.y)/2*innerHeight-e.clientY);if(dd<bd){bd=dd;best=i}});
+    if(best>=0){E.sv.has(best)?E.sv.delete(best):E.sv.add(best)}}
+  else{p.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(p,cam);const h=ray.intersectObject(E.m,false)[0];
+    if(h&&h.faceIndex!=null){const reg=region(d,h.faceIndex),all=[...reg].every(k=>E.sf.has(k));reg.forEach(k=>all?E.sf.delete(k):E.sf.add(k));
+      E.sv=new Set();E.sf.forEach(k=>d.t[k].forEach(i=>E.sv.add(i)))}}
+  show()}
+
 /* ---- CORTAR ---- */
 const cutB=btn(bot,'Cortar',()=>{
-  if(!sel||cutting){msg.textContent='Selecione um objeto primeiro';return}
+  if(!sel||cutting||edit){msg.textContent='Selecione um objeto (fora do modo edicao)';return}
   const h=new T.Mesh(new T.PlaneGeometry(6,6),new T.MeshBasicMaterial({color:0xe87d0d,transparent:true,opacity:.35,side:T.DoubleSide,depthWrite:false}));
   h.add(new T.LineSegments(new T.EdgesGeometry(h.geometry),new T.LineBasicMaterial({color:0xffaa33})));
   sel.getWorldPosition(h.position);s.add(h);cutting=h;tc.attach(h);setCut(true);
@@ -68,7 +166,7 @@ function clip(poly,n,p,sg,cut){const o=[];for(let i=0;i<poly.length;i++){const a
   if((da>1e-9&&db<-1e-9)||(da<-1e-9&&db>1e-9)){const q=a.clone().lerp(b,da/(da-db));o.push(q);if(sg>0)cut.push(q)}}return o}
 function fan(p,out){for(let i=1;i<p.length-1;i++)out.push(p[0],p[i],p[i+1])}
 function cap(cut,n,F,B){const seen=new Set(),pts=[];
-  cut.forEach(q=>{const k=[q.x,q.y,q.z].map(x=>Math.round(x*1e4)).join();if(!seen.has(k)){seen.add(k);pts.push(q)}});
+  cut.forEach(q=>{const k=K(q);if(!seen.has(k)){seen.add(k);pts.push(q)}});
   if(pts.length<3)return;
   const c=new T.Vector3();pts.forEach(q=>c.add(q));c.multiplyScalar(1/pts.length);
   const u=(Math.abs(n.x)<.9?new T.Vector3(1,0,0):new T.Vector3(0,1,0)).cross(n).normalize(),v=n.clone().cross(u);
@@ -89,23 +187,23 @@ function doCut(){if(!cutting||!sel)return;const m=sel,h=cutting;
     geo.computeVertexNormals();geo.computeBoundingBox();
     const c0=geo.boundingBox.getCenter(new T.Vector3());geo.translate(-c0.x,-c0.y,-c0.z);
     const o=new T.Mesh(geo,mat(c));o.position.copy(c0).addScaledVector(n,.06*sg);s.add(o);objs.push(o)});
-  msg.textContent='Corte aplicado: agora sao duas pecas, toque em uma para mover, girar ou escalar'}
+  commit();msg.textContent='Corte aplicado: agora sao duas pecas, toque em uma para mover, girar ou escalar'}
 
 bot.appendChild(col);
 col.oninput=()=>{if(sel)sel.material.color.set(col.value)};
 btn(bot,'Wire',b=>{if(sel)sel.material.wireframe=!sel.material.wireframe});
-btn(bot,'Espelhar X',()=>{if(sel)sel.scale.x*=-1});
+btn(bot,'Espelhar X',()=>{if(sel&&!edit){sel.scale.x*=-1;commit()}});
 btn(bot,'Focar',()=>{if(sel)sel.getWorldPosition(oc.target)});
-btn(bot,'Duplicar',()=>{if(sel)add(null,sel)});
-btn(bot,'Excluir',()=>{if(!sel||cutting)return;const m=sel;pick(null);
-  m.removeFromParent();objs.splice(objs.indexOf(m),1);const d=labels.get(m);if(d){d.remove();labels.delete(m)}});
+btn(bot,'Duplicar',()=>{if(sel&&!edit)add(null,sel)});
+btn(bot,'Excluir',()=>{if(!sel||cutting||edit)return;const m=sel;pick(null);
+  m.removeFromParent();objs.splice(objs.indexOf(m),1);const d=labels.get(m);if(d){d.remove();labels.delete(m)}commit()});
 
-/* ---- OUTRAS OPCOES (barra do meio) ---- */
-btn(bot2,'Nome',()=>{if(!sel)return;const n=prompt('Nome:',sel.name||'');if(n)setName(sel,n)});
-btn(bot2,'Ocultar',()=>{if(sel){sel.visible=false;pick(null)}});
-btn(bot2,'Mostrar tudo',()=>objs.forEach(o=>o.visible=true));
-btn(bot2,'No chao',()=>{if(!sel)return;sel.updateMatrixWorld();sel.position.y-=new T.Box3().setFromObject(sel).min.y});
-btn(bot2,'Resetar',()=>{if(sel){sel.rotation.set(0,0,0);sel.scale.set(1,1,1)}});
+/* ---- OUTRAS OPCOES ---- */
+btn(bot2,'Nome',()=>{if(!sel)return;const n=prompt('Nome:',sel.name||'');if(n){setName(sel,n);commit()}});
+btn(bot2,'Ocultar',()=>{if(sel){sel.visible=false;pick(null);commit()}});
+btn(bot2,'Mostrar tudo',()=>{objs.forEach(o=>o.visible=true);commit()});
+btn(bot2,'No chao',()=>{if(!sel)return;sel.updateMatrixWorld();sel.position.y-=new T.Box3().setFromObject(sel).min.y;commit()});
+btn(bot2,'Resetar',()=>{if(sel){sel.rotation.set(0,0,0);sel.scale.set(1,1,1);commit()}});
 const MT=[['Fosco',.9,0,1],['Metal',.25,1,1],['Vidro',.1,0,.4]];let mi=0;
 btn(bot2,'Material',b=>{if(!sel)return;mi=(mi+1)%3;const[n,ro,me,op]=MT[mi];Object.assign(sel.material,{roughness:ro,metalness:me,opacity:op,transparent:op<1});b.textContent='Material: '+n});
 const view=(x,y,z)=>{const t=oc.target;cam.position.set(t.x+x,t.y+y,t.z+z);oc.update()};
@@ -116,12 +214,12 @@ const ray=new T.Raycaster(),p=new T.Vector2();let d0=null;
 cv.addEventListener('pointerdown',e=>d0=[e.clientX,e.clientY]);
 cv.addEventListener('pointerup',e=>{if(!d0||tc.dragging||cutting)return;
   if(Math.hypot(e.clientX-d0[0],e.clientY-d0[1])>6)return;
+  if(edit){editTap(e);return}
   p.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(p,cam);
   const hs=ray.intersectObjects(objs,false).filter(x=>vis(x.object));pick(hs.length?hs[0].object:null)});
 function rs(){r.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
 addEventListener('resize',rs);rs();
 add('Cubo');
-const lv=new T.Vector3();
 r.setAnimationLoop(()=>{oc.update();r.render(s,cam);
   labels.forEach((d,o)=>{lv.set(0,0,0);o.localToWorld(lv);lv.project(cam);const ok=lv.z<1&&vis(o);d.style.display=ok?'':'none';
     if(ok)d.style.transform='translate('+((lv.x+1)/2*innerWidth)+'px,'+((1-lv.y)/2*innerHeight)+'px) translate(-50%,-100%)'})});
