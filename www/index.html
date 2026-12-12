@@ -33,7 +33,7 @@ tc.addEventListener('dragging-changed',e=>oc.enabled=!e.value);
 const G={Cubo:()=>new T.BoxGeometry(1,1,1,2,2,2),Esfera:()=>new T.SphereGeometry(.6,32,16),Cilindro:()=>new T.CylinderGeometry(.5,.5,1,32),Cone:()=>new T.ConeGeometry(.6,1.2,32),Plano:()=>new T.PlaneGeometry(2,2).rotateX(-Math.PI/2),Torus:()=>new T.TorusGeometry(.6,.25,16,48)};
 const objs=[];let sel=null,cutting=null;
 const col=document.createElement('input');col.type='color';col.value='#cccccc';
-function pick(m){sel=m;m?tc.attach(m):tc.detach();if(m)col.value='#'+m.material.color.getHexString();}
+function pick(m){if(sel)sel.material.emissive.set(0);sel=m;m?tc.attach(m):tc.detach();if(m){m.material.emissive.set(0x331a00);col.value='#'+m.material.color.getHexString()}}
 function mat(c){return new T.MeshStandardMaterial({color:c,side:T.DoubleSide})}
 function add(k,src){const m=new T.Mesh(src?src.geometry:G[k](),mat(src?src.material.color:0xcccccc));
   if(src){m.position.copy(src.position).add(new T.Vector3(.5,0,.5));m.rotation.copy(src.rotation);m.scale.copy(src.scale)}else m.position.y=.5;
@@ -81,8 +81,10 @@ function doCut(){if(!cutting||!sel)return;const m=sel,h=cutting;
   cap(cut,n,F,B);
   const c=m.material.color.clone();pick(null);s.remove(m);objs.splice(objs.indexOf(m),1);
   [[F,1],[B,-1]].forEach(([a,sg])=>{const geo=new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute(a.flatMap(v=>[v.x,v.y,v.z]),3));
-    geo.computeVertexNormals();const o=new T.Mesh(geo,mat(c));o.position.copy(n).multiplyScalar(.06*sg);s.add(o);objs.push(o)});
-  msg.textContent='Corte aplicado: agora sao duas partes, selecione e mova cada uma'}
+    geo.computeVertexNormals();geo.computeBoundingBox();
+    const c0=geo.boundingBox.getCenter(new T.Vector3());geo.translate(-c0.x,-c0.y,-c0.z);
+    const o=new T.Mesh(geo,mat(c));o.position.copy(c0).addScaledVector(n,.06*sg);s.add(o);objs.push(o)});
+  msg.textContent='Corte aplicado: agora sao duas pecas, toque em uma para mover, girar ou escalar'}
 
 bot.appendChild(col);
 col.oninput=()=>{if(sel)sel.material.color.set(col.value)};
