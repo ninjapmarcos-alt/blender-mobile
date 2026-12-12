@@ -13,7 +13,6 @@ html,body{margin:0;height:100%;background:#262626;color:#eee;font:14px system-ui
 button,input[type=color]{flex:none;border:0;border-radius:6px;padding:10px 12px;background:#454545;color:#eee;font-size:14px}
 input[type=color]{width:44px;height:40px;padding:2px}
 button.on{background:#e87d0d}
-button.g{background:#8a4a0a}
 #msg{position:fixed;top:calc(64px + env(safe-area-inset-top));left:8px;right:8px;font-size:12px;opacity:.8;pointer-events:none}
 </style></head><body>
 <canvas id="c"></canvas><div id="msg">Toque num objeto para selecionar</div>
@@ -34,11 +33,10 @@ const tc=new TransformControls(cam,cv);s.add(tc);
 tc.setSize(1.3);
 tc.addEventListener('dragging-changed',e=>oc.enabled=!e.value);
 const G={Cubo:()=>new T.BoxGeometry(1,1,1,2,2,2),Esfera:()=>new T.SphereGeometry(.6,32,16),Cilindro:()=>new T.CylinderGeometry(.5,.5,1,32),Cone:()=>new T.ConeGeometry(.6,1.2,32),Plano:()=>new T.PlaneGeometry(2,2).rotateX(-Math.PI/2),Torus:()=>new T.TorusGeometry(.6,.25,16,48)};
-const objs=[],labels=new Map();let sel=null,cutting=null,gn=0;
+const objs=[],labels=new Map();let sel=null,cutting=null;
 const col=document.createElement('input');col.type='color';col.value='#cccccc';
 function vis(o){while(o){if(!o.visible)return false;o=o.parent}return true}
-function sync(){const hide=!!sel&&!!sel.userData.grp&&tc.mode==='scale';tc.visible=!hide;tc.enabled=!hide;if(hide)msg.textContent='Para esticar a caixa, arraste as bolinhas laranjas das faces'}
-function pick(m){if(sel&&sel.material.emissive)sel.material.emissive.set(0);sel=m;m?tc.attach(m):tc.detach();if(m){if(m.material.emissive)m.material.emissive.set(0x331a00);col.value='#'+m.material.color.getHexString()}sync()}
+function pick(m){if(sel&&sel.material.emissive)sel.material.emissive.set(0);sel=m;m?tc.attach(m):tc.detach();if(m){if(m.material.emissive)m.material.emissive.set(0x331a00);col.value='#'+m.material.color.getHexString()}}
 function mat(c){return new T.MeshStandardMaterial({color:c,side:T.DoubleSide})}
 function setName(o,n){o.name=n;let d=labels.get(o);if(!d){d=document.createElement('div');d.style.cssText='position:fixed;left:0;top:0;font-size:12px;color:#ffb35a;background:#000a;padding:2px 6px;border-radius:4px;pointer-events:none;white-space:nowrap';document.body.appendChild(d);labels.set(o,d)}d.textContent=n}
 function add(k,src){const m=new T.Mesh(src?src.geometry:G[k](),mat(src?src.material.color:0xcccccc));
@@ -48,36 +46,13 @@ function btn(bar,txt,fn,cls){const b=document.createElement('button');b.textCont
 const top=document.getElementById('top'),bot=document.getElementById('bot'),bot2=document.getElementById('bot2');
 Object.keys(G).forEach(k=>btn(top,'+ '+k,()=>add(k)));
 
-/* ---- GRUPO: caixa laranja; cada face tem uma bolinha para esticar so aquele lado ---- */
-function buildBox(g){const mn=g.userData.min,mx=g.userData.max,sz=mx.clone().sub(mn),c=mn.clone().add(mx).multiplyScalar(.5);
-  const geo=new T.BoxGeometry(sz.x,sz.y,sz.z).translate(c.x,c.y,c.z);geo.computeBoundingBox();
-  g.geometry.dispose();g.geometry=geo;const L=g.children.find(x=>x.isLineSegments);if(L){L.geometry.dispose();L.geometry=new T.EdgesGeometry(geo)}}
-btn(top,'+ Grupo',()=>{const name=prompt('Nome do grupo:','Grupo '+(gn+1))||('Grupo '+(gn+1));gn++;
-  const g=new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshStandardMaterial({color:0xe87d0d,transparent:true,opacity:.22,depthWrite:false,side:T.DoubleSide}));
-  g.add(new T.LineSegments(new T.EdgesGeometry(g.geometry),new T.LineBasicMaterial({color:0xffaa33})));
-  g.userData.grp=true;g.userData.min=new T.Vector3(-1.5,-1,-1.5);g.userData.max=new T.Vector3(1.5,1,1.5);buildBox(g);
-  g.position.set(0,1,0);s.add(g);objs.push(g);setName(g,name);pick(g);
-  msg.textContent='Arraste as bolinhas laranjas das faces para esticar so aquele lado. Arraste objetos para dentro da caixa.'},'g');
-function regroup(){const gs=objs.filter(o=>o.userData.grp),w=new T.Vector3();
-  objs.forEach(o=>{if(o.userData.grp)return;o.updateWorldMatrix(true,false);o.getWorldPosition(w);let tgt=s;
-    for(const g of gs){g.updateMatrixWorld();if(g.geometry.boundingBox.containsPoint(g.worldToLocal(w.clone()))){tgt=g;break}}
-    if(o.parent!==tgt)tgt.attach(o)})}
-function recenter(g){[...g.children].filter(c=>c.isMesh).forEach(c=>s.attach(c));
-  g.updateMatrixWorld();const c=g.userData.min.clone().add(g.userData.max).multiplyScalar(.5);
-  g.position.copy(g.localToWorld(c.clone()));g.userData.min.sub(c);g.userData.max.sub(c);buildBox(g);g.updateMatrixWorld();regroup()}
-tc.addEventListener('mouseUp',()=>{if(!cutting)regroup()});
-const HD=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
-const hm=HD.map((d,i)=>{const m=new T.Mesh(new T.SphereGeometry(1,12,8),new T.MeshBasicMaterial({color:0xffaa33,depthTest:false}));m.renderOrder=10;m.visible=false;m.userData.h=i;s.add(m);return m});
-function hpos(g,i,out){const[x,y,z]=HD[i],mn=g.userData.min,mx=g.userData.max;out.set((mn.x+mx.x)/2,(mn.y+mx.y)/2,(mn.z+mx.z)/2);
-  const k=x?'x':y?'y':'z',sg=x+y+z;out[k]=sg>0?mx[k]:mn[k];return g.localToWorld(out)}
-
 const modes=[['Mover','translate'],['Girar','rotate'],['Escalar','scale']];
-const mb=modes.map(([n,m])=>btn(bot,n,b=>{tc.setMode(m);mb.forEach(x=>x.classList.remove('on'));b.classList.add('on');sync()}));mb[0].classList.add('on');
+const mb=modes.map(([n,m])=>btn(bot,n,b=>{tc.setMode(m);mb.forEach(x=>x.classList.remove('on'));b.classList.add('on')}));mb[0].classList.add('on');
 btn(bot,'Snap',b=>{const on=b.classList.toggle('on');tc.setTranslationSnap(on?.5:null);tc.setRotationSnap(on?Math.PI/12:null);tc.setScaleSnap(on?.25:null)});
 
 /* ---- CORTAR ---- */
 const cutB=btn(bot,'Cortar',()=>{
-  if(!sel||cutting||sel.userData.grp){msg.textContent='Selecione um objeto (nao um grupo) para cortar';return}
+  if(!sel||cutting){msg.textContent='Selecione um objeto primeiro';return}
   const h=new T.Mesh(new T.PlaneGeometry(6,6),new T.MeshBasicMaterial({color:0xe87d0d,transparent:true,opacity:.35,side:T.DoubleSide,depthWrite:false}));
   h.add(new T.LineSegments(new T.EdgesGeometry(h.geometry),new T.LineBasicMaterial({color:0xffaa33})));
   sel.getWorldPosition(h.position);s.add(h);cutting=h;tc.attach(h);setCut(true);
@@ -114,57 +89,40 @@ function doCut(){if(!cutting||!sel)return;const m=sel,h=cutting;
     geo.computeVertexNormals();geo.computeBoundingBox();
     const c0=geo.boundingBox.getCenter(new T.Vector3());geo.translate(-c0.x,-c0.y,-c0.z);
     const o=new T.Mesh(geo,mat(c));o.position.copy(c0).addScaledVector(n,.06*sg);s.add(o);objs.push(o)});
-  regroup();
   msg.textContent='Corte aplicado: agora sao duas pecas, toque em uma para mover, girar ou escalar'}
 
 bot.appendChild(col);
 col.oninput=()=>{if(sel)sel.material.color.set(col.value)};
 btn(bot,'Wire',b=>{if(sel)sel.material.wireframe=!sel.material.wireframe});
-btn(bot,'Espelhar X',()=>{if(sel&&!sel.userData.grp)sel.scale.x*=-1});
+btn(bot,'Espelhar X',()=>{if(sel)sel.scale.x*=-1});
 btn(bot,'Focar',()=>{if(sel)sel.getWorldPosition(oc.target)});
-btn(bot,'Duplicar',()=>{if(!sel)return;if(sel.userData.grp){msg.textContent='Grupos nao podem ser duplicados';return}add(null,sel)});
+btn(bot,'Duplicar',()=>{if(sel)add(null,sel)});
 btn(bot,'Excluir',()=>{if(!sel||cutting)return;const m=sel;pick(null);
-  if(m.userData.grp)[...m.children].filter(c=>c.isMesh).forEach(c=>s.attach(c));
   m.removeFromParent();objs.splice(objs.indexOf(m),1);const d=labels.get(m);if(d){d.remove();labels.delete(m)}});
 
 /* ---- OUTRAS OPCOES (barra do meio) ---- */
 btn(bot2,'Nome',()=>{if(!sel)return;const n=prompt('Nome:',sel.name||'');if(n)setName(sel,n)});
-btn(bot2,'Grupo pai',()=>{if(sel&&sel.parent!==s&&sel.parent.userData.grp)pick(sel.parent)});
 btn(bot2,'Ocultar',()=>{if(sel){sel.visible=false;pick(null)}});
 btn(bot2,'Mostrar tudo',()=>objs.forEach(o=>o.visible=true));
-btn(bot2,'No chao',()=>{if(!sel)return;if(sel.parent!==s){msg.textContent='Tire o objeto do grupo para usar No chao';return}
-  sel.updateMatrixWorld();sel.position.y-=new T.Box3().setFromObject(sel).min.y});
-btn(bot2,'Resetar',()=>{if(sel&&!sel.userData.grp){sel.rotation.set(0,0,0);sel.scale.set(1,1,1)}});
+btn(bot2,'No chao',()=>{if(!sel)return;sel.updateMatrixWorld();sel.position.y-=new T.Box3().setFromObject(sel).min.y});
+btn(bot2,'Resetar',()=>{if(sel){sel.rotation.set(0,0,0);sel.scale.set(1,1,1)}});
 const MT=[['Fosco',.9,0,1],['Metal',.25,1,1],['Vidro',.1,0,.4]];let mi=0;
 btn(bot2,'Material',b=>{if(!sel)return;mi=(mi+1)%3;const[n,ro,me,op]=MT[mi];Object.assign(sel.material,{roughness:ro,metalness:me,opacity:op,transparent:op<1});b.textContent='Material: '+n});
 const view=(x,y,z)=>{const t=oc.target;cam.position.set(t.x+x,t.y+y,t.z+z);oc.update()};
 btn(bot2,'Frente',()=>view(0,0,10));btn(bot2,'Topo',()=>view(0,10,.01));btn(bot2,'Lado',()=>view(10,0,0));
 btn(bot2,'Grade',()=>{grid.visible=!grid.visible});
 
-const ray=new T.Raycaster(),p=new T.Vector2();let d0=null,drag=null;
-function setRay(e){p.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(p,cam)}
-function axT(P0,ax){const d=ray.ray.direction,w=P0.clone().sub(ray.ray.origin),b=ax.dot(d),dd=ax.dot(w),e=d.dot(w),den=1-b*b;return den<1e-6?0:(b*e-dd)/den}
-cv.addEventListener('pointerdown',e=>{d0=[e.clientX,e.clientY];
-  if(sel&&sel.userData.grp&&!cutting){setRay(e);const h=ray.intersectObjects(hm,false)[0];
-    if(h){const i=h.object.userData.h,k=HD[i],kk=k[0]?'x':k[1]?'y':'z',sg=k[0]+k[1]+k[2],ax=new T.Vector3(k[0],k[1],k[2]).applyQuaternion(sel.quaternion).normalize(),P0=hpos(sel,i,new T.Vector3());
-      drag={g:sel,kk,sg,ax,P0,t0:axT(P0,ax),v0:sel.userData[sg>0?'max':'min'][kk]};oc.enabled=false}}});
-cv.addEventListener('pointermove',e=>{if(!drag)return;setRay(e);
-  const g=drag.g,mn=g.userData.min,mx=g.userData.max,v=drag.v0+(axT(drag.P0,drag.ax)-drag.t0);
-  if(drag.sg>0)mx[drag.kk]=Math.max(v,mn[drag.kk]+.2);else mn[drag.kk]=Math.min(v,mx[drag.kk]-.2);buildBox(g)});
-cv.addEventListener('pointerup',e=>{if(drag){const g=drag.g;drag=null;oc.enabled=true;recenter(g);return}
-  if(!d0||tc.dragging||cutting)return;
+const ray=new T.Raycaster(),p=new T.Vector2();let d0=null;
+cv.addEventListener('pointerdown',e=>d0=[e.clientX,e.clientY]);
+cv.addEventListener('pointerup',e=>{if(!d0||tc.dragging||cutting)return;
   if(Math.hypot(e.clientX-d0[0],e.clientY-d0[1])>6)return;
-  setRay(e);
-  const hs=ray.intersectObjects(objs,false).filter(x=>vis(x.object)),h=hs.find(x=>!x.object.userData.grp)||hs[0];pick(h?h.object:null)});
+  p.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(p,cam);
+  const hs=ray.intersectObjects(objs,false).filter(x=>vis(x.object));pick(hs.length?hs[0].object:null)});
 function rs(){r.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
 addEventListener('resize',rs);rs();
 add('Cubo');
 const lv=new T.Vector3();
-r.setAnimationLoop(()=>{oc.update();
-  const show=!!sel&&!!sel.userData.grp&&!cutting&&vis(sel);
-  hm.forEach((m,i)=>{m.visible=show;if(show){hpos(sel,i,m.position);m.scale.setScalar(cam.position.distanceTo(m.position)*.04)}});
-  r.render(s,cam);
-  labels.forEach((d,o)=>{if(o.userData.grp){const a=o.userData.min,b=o.userData.max;lv.set((a.x+b.x)/2,b.y,(a.z+b.z)/2)}else lv.set(0,0,0);
-    o.localToWorld(lv);lv.project(cam);const ok=lv.z<1&&vis(o);d.style.display=ok?'':'none';
+r.setAnimationLoop(()=>{oc.update();r.render(s,cam);
+  labels.forEach((d,o)=>{lv.set(0,0,0);o.localToWorld(lv);lv.project(cam);const ok=lv.z<1&&vis(o);d.style.display=ok?'':'none';
     if(ok)d.style.transform='translate('+((lv.x+1)/2*innerWidth)+'px,'+((1-lv.y)/2*innerHeight)+'px) translate(-50%,-100%)'})});
 </script></body></html>
